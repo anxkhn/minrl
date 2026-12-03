@@ -16,6 +16,7 @@ Serverless URL shortener running on Cloudflare Workers and KV. Mint custom slugs
 
 ## Architecture
 
+- **Frontend:** [Pico CSS](https://picocss.com) v2.1.1 (~10 KB gzipped, semantic HTML with zero build step or CSS bloat)
 - **Edge runtime:** Cloudflare Workers / Pages Functions (`worker.js`)
 - **Storage:** Cloudflare Workers KV namespace (`kv`)
 - **API routes:**
