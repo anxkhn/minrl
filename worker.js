@@ -71,7 +71,7 @@ const html = `
         </label>
         <label for="secret">
           Secret Code
-          <em data-tooltip="password to perform actions, use 'code'.">?</em>
+          <em data-tooltip="The SECRET_CODE configured for this worker.">?</em>
           <input type="password" id="secretCode" name="secretCode" placeholder="••••••••" required />
         </label>
         <button type="submit" class="contrast"><b> Create Short URL</b></button>
@@ -174,7 +174,42 @@ const html = `
   </body>
 </html>
 `;
-const SECRET_CODE = "code";
+function configuredSecret(env) {
+  const value = env && env.SECRET_CODE;
+  return typeof value === "string" ? value : "";
+}
+
+function secretMatches(provided, env) {
+  const expected = configuredSecret(env);
+  if (!expected || typeof provided !== "string") return false;
+  const a = new TextEncoder().encode(provided);
+  const b = new TextEncoder().encode(expected);
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
+function httpUrl(value) {
+  if (typeof value !== "string" || value.length > 4096) return null;
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  return parsed.href;
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
 
 export default {
   async fetch(request, env) {
@@ -220,9 +255,13 @@ export default {
     const dest = await env.kv.get(key);
 
     if (dest) {
+      const location = httpUrl(dest);
+      if (!location) {
+        return new Response("Invalid redirect", { status: 400 });
+      }
       return new Response("Redirecting...", {
         status: 302,
-        headers: { Location: dest },
+        headers: { Location: location },
       });
     }
 
@@ -316,7 +355,7 @@ async function handleCreateRedirect(request, env) {
   const url = formData.get("url");
   const secretCode = formData.get("secretCode");
 
-  if (secretCode !== SECRET_CODE) {
+  if (!secretMatches(secretCode, env)) {
     return new Response(
       JSON.stringify({
         success: false,
@@ -365,7 +404,21 @@ async function handleCreateRedirect(request, env) {
     );
   }
 
-  await env.kv.put(path, url);
+  const safeUrl = httpUrl(url);
+  if (!safeUrl) {
+    return new Response(
+      JSON.stringify({
+        success: false,
+        message: "Only http and https URLs are allowed",
+      }),
+      {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      }
+    );
+  }
+
+  await env.kv.put(path, safeUrl);
   const shortUrl = `${new URL(request.url).origin}/${path}`;
 
   return new Response(
@@ -526,7 +579,7 @@ async function handleDeleteRedirect(request, env) {
   const path = formData.get("path");
   const secretCode = formData.get("secretCode");
 
-  if (secretCode !== SECRET_CODE) {
+  if (!secretMatches(secretCode, env)) {
     return new Response(
       JSON.stringify({
         success: false,
@@ -689,8 +742,8 @@ async function serveListPage(env) {
           .map(
             ({ name, value, expiration, metadata }) => `
           <tr>
-            <td class="copy-key" data-key="${name}">${name}</td>
-            <td>${value}</td>
+            <td class="copy-key" data-key="${escapeHtml(name)}">${escapeHtml(name)}</td>
+            <td>${escapeHtml(value)}</td>
           </tr>
         `
           )
